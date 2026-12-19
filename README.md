@@ -47,7 +47,7 @@ npm run start
 | 変数 | 用途 | 必須 |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Gemini APIキー（サーバー側のみ使用。クライアントに露出させない） | 任意（無ければモック） |
-| `GEMINI_MODEL` | 使用モデル名（既定 `gemini-2.5-flash-lite`） | 任意 |
+| `GEMINI_MODEL` | 使用モデル名（既定 `gemini-3.5-flash-lite`） | 任意 |
 | `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | 将来のSupabase連携用プレースホルダ | 未実装 |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `NEXT_PUBLIC_STRIPE_PRICE_MONTHLY` / `NEXT_PUBLIC_STRIPE_PRICE_YEARLY` | 将来のStripe連携用プレースホルダ | 未実装 |
 
@@ -101,7 +101,7 @@ npm run deploy       # opennextjs-cloudflare build + deploy
 
 - 方法Bの場合：`npx wrangler secret put GEMINI_API_KEY`（入力プロンプトにキーを貼る）
 - 方法A／ダッシュボードの場合：Cloudflare → Workers & Pages → `sakucard` → Settings → Variables and Secrets → Add → Type: Secret、名前 `GEMINI_API_KEY`
-- モデルを変える場合は通常の変数 `GEMINI_MODEL` を追加（既定 `gemini-2.5-flash-lite`）
+- モデルを変える場合は通常の変数 `GEMINI_MODEL` を追加（既定 `gemini-3.5-flash-lite`）
 
 secretを登録したら再デプロイ（方法Aはpush、方法Bは `npm run deploy`）で反映されます。
 
