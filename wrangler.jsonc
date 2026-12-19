@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sakucard",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  }
+  // GEMINI_API_KEY はここに書かないこと。
+  // `npx wrangler secret put GEMINI_API_KEY` か Cloudflare ダッシュボードの
+  // Workers > sakucard > Settings > Variables and Secrets で登録する。
+}
