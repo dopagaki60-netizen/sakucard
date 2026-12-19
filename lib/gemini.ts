@@ -19,7 +19,7 @@ function geminiConfig(): { key?: string; model: string } {
   };
   return {
     key: pick("GEMINI_API_KEY"),
-    model: pick("GEMINI_MODEL") || "gemini-2.5-flash-lite",
+    model: pick("GEMINI_MODEL") || "gemini-3.5-flash-lite",
   };
 }
 
