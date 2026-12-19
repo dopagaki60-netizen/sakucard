@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Candidate, Card, Deck, DeckLang, Lang, LIMITS, LANG_LABEL, PhotoRow,
   Usage, currentMonth, speak, uid,
 } from "@/lib/model";
 
 type View = "home" | "create" | "cards" | "review" | "pricing";
-type CreateTab = "translate" | "manual" | "photo";
+type CreateTab = "translate" | "manual" | "photo" | "paste";
 
 const LS_KEY = "sakucard-v1";
 
@@ -128,6 +129,12 @@ export default function Page() {
       {view === "review" && <Review state={state} update={update} go={setView} />}
       {view === "pricing" && <Pricing state={state} />}
 
+      <footer className="footer-links">
+        <Link href="/terms">利用規約</Link>
+        <Link href="/privacy">プライバシーポリシー</Link>
+        <Link href="/legal">特定商取引法に基づく表記</Link>
+      </footer>
+
       {toast && (
         <div className="toast">
           <span>{toast.msg}</span>
@@ -240,19 +247,21 @@ function Create({ state, update, addCard, ensureDeck, deckForLang, notify }: {
   return (
     <>
       <div className="tabs">
-        {([["translate", "翻訳して作る"], ["manual", "裏表入力"], ["photo", "写真から作る"]] as [CreateTab, string][]).map(
+        {([["translate", "翻訳して作る"], ["manual", "裏表入力"], ["photo", "写真から作る"], ["paste", "貼り付け"]] as [CreateTab, string][]).map(
           ([t, label]) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{label}</button>
           ),
         )}
       </div>
-      <div className="langs">
-        {(Object.keys(LANG_LABEL) as Lang[]).map((l) => (
-          <button key={l} className={lang === l ? "on" : ""} onClick={() => pickLang(l)}>
-            {LANG_LABEL[l]}
-          </button>
-        ))}
-      </div>
+      {tab !== "paste" && (
+        <div className="langs">
+          {(Object.keys(LANG_LABEL) as Lang[]).map((l) => (
+            <button key={l} className={lang === l ? "on" : ""} onClick={() => pickLang(l)}>
+              {LANG_LABEL[l]}
+            </button>
+          ))}
+        </div>
+      )}
       {tab === "translate" && (
         <TranslateTab state={state} lang={lang} update={update} addCard={addCard}
           ensureDeck={ensureDeck} deckForLang={deckForLang} notify={notify} />
@@ -263,6 +272,9 @@ function Create({ state, update, addCard, ensureDeck, deckForLang, notify }: {
       {tab === "photo" && (
         <PhotoTab state={state} lang={lang} update={update} addCard={addCard}
           ensureDeck={ensureDeck} deckForLang={deckForLang} notify={notify} />
+      )}
+      {tab === "paste" && (
+        <PasteTab state={state} addCard={addCard} ensureDeck={ensureDeck} notify={notify} />
       )}
     </>
   );
@@ -534,6 +546,186 @@ function PhotoTab({ state, lang, update, addCard, ensureDeck, notify }: CreatePr
   );
 }
 
+interface PasteRow { key: string; front: string; back: string; include: boolean }
+
+// 貼り付けリストの1行を表面・裏面に分ける。
+// タブ区切りを優先し、なければ最初のカンマ（半角/全角）で分ける。
+// 区切りが無い行は表面のみ（裏面は空欄）。CSV風の "…" クォートは外す。
+function parsePasteLine(line: string): { front: string; back: string } {
+  const unquote = (s: string) => {
+    const t = s.trim();
+    return t.length >= 2 && t.startsWith('"') && t.endsWith('"')
+      ? t.slice(1, -1).replace(/""/g, '"')
+      : t;
+  };
+  const tab = line.indexOf("\t");
+  if (tab >= 0) {
+    return {
+      front: unquote(line.slice(0, tab)),
+      back: unquote(line.slice(tab + 1).replace(/\t/g, " ")),
+    };
+  }
+  // "…" で始まる場合はクォート内のカンマを区切りにしない
+  if (line.trimStart().startsWith('"')) {
+    const m = line.trimStart().match(/^"((?:[^"]|"")*)"\s*[,，]\s*(.*)$/);
+    if (m) return { front: m[1].replace(/""/g, '"'), back: unquote(m[2]) };
+  }
+  const comma = line.search(/[,，]/);
+  if (comma >= 0) {
+    return { front: unquote(line.slice(0, comma)), back: unquote(line.slice(comma + 1)) };
+  }
+  return { front: unquote(line), back: "" };
+}
+
+function PasteTab({ state, addCard, ensureDeck, notify }: {
+  state: State;
+  addCard: CreateProps["addCard"];
+  ensureDeck: CreateProps["ensureDeck"];
+  notify: CreateProps["notify"];
+}) {
+  const [text, setText] = useState("");
+  const [rows, setRows] = useState<PasteRow[]>([]);
+  const [deckId, setDeckId] = useState<string>("");
+  const existing = useMemo(
+    () => new Set(state.cards.map((c) => c.front.trim().toLowerCase())),
+    [state.cards],
+  );
+  const remaining = Math.max(0, LIMITS.freeCards - state.cards.length);
+  const selected = rows.filter((r) => r.include && r.front.trim());
+  const overflow = Math.max(0, selected.length - remaining);
+  const blankBacks = selected.filter((r) => !r.back.trim()).length;
+
+  // プレビュー内での重複（2行目以降）と、既存カードとの重複を判定
+  const dupKeys = useMemo(() => {
+    const seen = new Set<string>();
+    const dups = new Set<string>();
+    for (const r of rows) {
+      const k = r.front.trim().toLowerCase();
+      if (!k) continue;
+      if (existing.has(k) || seen.has(k)) dups.add(r.key);
+      seen.add(k);
+    }
+    return dups;
+  }, [rows, existing]);
+
+  const preview = () => {
+    const parsed = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map(parsePasteLine)
+      .filter((r) => r.front);
+    setRows(parsed.map((r, i) => ({ ...r, include: true, key: `${i}-${r.front}` })));
+    if (!parsed.length) notify("貼り付けたリストからカード候補が見つかりませんでした");
+  };
+
+  const patch = (key: string, p: Partial<PasteRow>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
+
+  const bulkSave = () => {
+    if (!selected.length) return;
+    if (remaining <= 0) {
+      notify(`無料プランはカード${LIMITS.freeCards}枚までです（上限に達しています）`);
+      return;
+    }
+    let target = deckId;
+    if (!target) {
+      const id = ensureDeck("free", "自由デッキ");
+      if (!id) { notify(`無料プランはデッキ${LIMITS.freeDecks}つまでです`); return; }
+      target = id;
+    }
+    const deck = state.decks.find((d) => d.id === target);
+    // 無料上限を超える分は作らない（先頭から remaining 枚だけ作成）
+    const targets = selected.slice(0, remaining);
+    let saved = 0;
+    for (const r of targets) {
+      const id = addCard({
+        deckId: target, front: r.front.trim(), back: r.back.trim(),
+        lang: deck?.lang ?? "free",
+      });
+      if (id) saved += 1; else break;
+    }
+    const skipped = selected.length - saved;
+    notify(
+      skipped > 0
+        ? `${saved}枚を作成しました（無料上限${LIMITS.freeCards}枚のため${skipped}枚は作成していません）`
+        : `${saved}枚のカードを作成しました`,
+    );
+    setRows([]);
+  };
+
+  return (
+    <div className="card">
+      <p className="muted">
+        単語リストを貼り付けて一括登録できます。1行に1枚、「表面（タブまたはカンマ）裏面」の
+        2列ならそのまま、1列だけの行は表面のみ（裏面は空欄）で登録します。
+        AI候補生成は使わないため、生成回数・写真枚数の上限は消費しません。
+      </p>
+      <label className="f" htmlFor="paste-list">リストを貼り付け</label>
+      <textarea id="paste-list" rows={8} value={text}
+        placeholder={"apple\tりんご\nbridge, 橋\ncareful"}
+        onChange={(e) => setText(e.target.value)} />
+      <label className="f" htmlFor="paste-deck">デッキ</label>
+      <select id="paste-deck" value={deckId} onChange={(e) => setDeckId(e.target.value)}>
+        <option value="">自由デッキ（自動）</option>
+        {state.decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+      </select>
+      <div className="row" style={{ marginTop: 14 }}>
+        <button className="btn btn-sub" onClick={() => { setText(""); setRows([]); }}
+          disabled={!text && !rows.length}>
+          クリア
+        </button>
+        <button className="btn" onClick={preview} disabled={!text.trim()}>
+          プレビューする
+        </button>
+      </div>
+      <p className="muted" style={{ marginTop: 10 }}>
+        現在カード{state.cards.length}枚／無料上限{LIMITS.freeCards}枚（あと{remaining}枚作成できます）
+      </p>
+      {rows.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <p className="muted">
+            内容を確認・修正し、不要な行はチェックを外してください。
+            裏面が空欄のカードは、あとから「カード」画面で編集できます。
+          </p>
+          {rows.map((r) => (
+            <div className="photo-row" key={r.key}>
+              <input className="chk" type="checkbox" checked={r.include}
+                onChange={(e) => patch(r.key, { include: e.target.checked })} />
+              <input type="text" value={r.front} placeholder="表面"
+                onChange={(e) => patch(r.key, { front: e.target.value })} />
+              <button className="btn-ghost swap" aria-label="入れ替え"
+                onClick={() => patch(r.key, { front: r.back, back: r.front })}>⇄</button>
+              <input type="text" value={r.back} placeholder="裏面（空欄可）"
+                onChange={(e) => patch(r.key, { back: e.target.value })} />
+              <span style={{ flex: "0 0 auto" }}>
+                {!r.back.trim() && <span className="badge badge-warn">裏面空欄</span>}
+                {dupKeys.has(r.key) && <span className="badge badge-dup">重複</span>}
+              </span>
+            </div>
+          ))}
+          {blankBacks > 0 && (
+            <div className="notice" style={{ marginTop: 12 }}>
+              裏面が空欄のカードが{blankBacks}枚あります。そのまま作成できます（あとで編集可）。
+            </div>
+          )}
+          {overflow > 0 && (
+            <div className="notice" style={{ marginTop: 12 }}>
+              選択{selected.length}枚のうち、無料上限（{LIMITS.freeCards}枚）を超える{overflow}枚は
+              作成されません。先頭から{remaining}枚だけ作成します。
+            </div>
+          )}
+          <button className="btn" style={{ marginTop: 16 }} onClick={bulkSave}
+            disabled={!selected.length || remaining <= 0}>
+            選択した{Math.min(selected.length, remaining)}枚を作成
+            {overflow > 0 ? `（${overflow}枚は上限で作成されません）` : ""}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Cards({ state, update }: {
   state: State; update: (fn: (s: State) => State) => void;
 }) {
@@ -546,6 +738,33 @@ function Cards({ state, update }: {
     (!q || c.front.includes(q) || c.back.includes(q)),
   );
 
+  const exportCsv = () => {
+    // カンマ・改行・クォートを含むフィールドは "…" で囲み、" は "" にエスケープ
+    const esc = (v: string) =>
+      /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    const deckName = (id: string) => state.decks.find((d) => d.id === id)?.name ?? "";
+    const langLabel = (c: Card) => {
+      const l = c.lang ?? state.decks.find((d) => d.id === c.deckId)?.lang ?? "free";
+      return l === "free" ? "自由" : LANG_LABEL[l];
+    };
+    const header = ["表面", "裏面", "読み", "品詞", "例文", "例文訳", "デッキ名", "言語"];
+    const lines = list.map((c) =>
+      [c.front, c.back, c.reading ?? "", c.pos ?? "", c.example ?? "",
+        c.exampleJa ?? "", deckName(c.deckId), langLabel(c)].map(esc).join(","),
+    );
+    // Excel等で文字化けしないようUTF-8 BOM付き
+    const blob = new Blob(["\uFEFF" + [header.join(","), ...lines].join("\r\n")],
+      { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    a.href = url;
+    a.download = `sakucard-${stamp}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
@@ -554,6 +773,15 @@ function Cards({ state, update }: {
           <option value="">全デッキ</option>
           {state.decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <button className="btn btn-sub" onClick={exportCsv} disabled={list.length === 0}>
+          ⬇ CSVエクスポート（表示中{list.length}枚）
+        </button>
+        <p className="muted" style={{ marginTop: 6 }}>
+          Pro機能（現在は試用中：決済未実装のため、どなたでも利用できます）。
+          検索・デッキ絞り込み中のカードが対象です。
+        </p>
       </div>
       <div className="card">
         <h2>カード一覧（{list.length}枚）</h2>
@@ -725,7 +953,7 @@ function Pricing({ state }: { state: State }) {
             <li>学習言語1つ（自由デッキは数えない）</li>
             <li>候補生成 月{LIMITS.freeGenerateMonthly}回まで</li>
             <li>写真読み取り 月{LIMITS.freePhotoMonthly}枚まで</li>
-            <li>作成3方法・復習・音声・検索</li>
+            <li>作成4方法（翻訳・裏表入力・写真・貼り付け一括）・復習・音声・検索</li>
           </ul>
           <p className="muted" style={{ marginTop: 10 }}>
             現在：カード{state.cards.length}枚／今月の候補生成{state.usage.generate}回・写真{state.usage.photo}枚
@@ -740,7 +968,7 @@ function Pricing({ state }: { state: State }) {
             <li>英語・韓国語・中国語すべて</li>
             <li>候補生成 月{LIMITS.proGenerateMonthly}回まで</li>
             <li>写真読み取り 月{LIMITS.proPhotoMonthly}枚まで</li>
-            <li>CSVエクスポート</li>
+            <li>CSVエクスポート（現在は試用中）</li>
           </ul>
           <button className="btn" style={{ marginTop: 14 }}
             onClick={() => setNotice("決済機能は準備中です（Stripe連携予定）。")}>
@@ -759,6 +987,13 @@ function Pricing({ state }: { state: State }) {
           </button>
         </div>
       </div>
+      <p className="muted" style={{ marginTop: 14 }}>
+        Proは自動更新の定期購読を予定しています。解約後も契約期間の終了までは
+        Pro機能を利用でき、支払い済み料金の返金は原則として行いません（法令で
+        定める場合を除く）。詳しくは
+        <Link href="/terms">利用規約</Link>と
+        <Link href="/legal">特定商取引法に基づく表記</Link>をご確認ください。
+      </p>
     </>
   );
 }
