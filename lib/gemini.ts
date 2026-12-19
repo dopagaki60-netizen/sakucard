@@ -40,7 +40,17 @@ async function callGemini(parts: unknown[]): Promise<string> {
       }),
     },
   );
-  if (!res.ok) throw new Error(`Gemini API error: ${res.status}`);
+  if (!res.ok) {
+    // 原因切り分け用にステータスとGoogle側メッセージだけ残す（キーは含めない）
+    let detail = "";
+    try {
+      const err = (await res.json()) as { error?: { status?: string; message?: string } };
+      detail = `${err.error?.status ?? ""} ${err.error?.message ?? ""}`.trim().slice(0, 200);
+    } catch {
+      // 本文がJSONでない場合はステータスのみ
+    }
+    throw new Error(`Gemini API error: ${res.status} ${detail}`.trim());
+  }
   const data = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
   };

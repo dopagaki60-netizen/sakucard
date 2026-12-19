@@ -26,7 +26,12 @@ export async function POST(req: NextRequest) {
   try {
     const rows = await readPhoto(imageBase64, mimeType, lang);
     return NextResponse.json({ rows, mock: false });
-  } catch {
-    return NextResponse.json({ rows: mockPhotoRows(), mock: true, aiError: true });
+  } catch (e) {
+    return NextResponse.json({
+      rows: mockPhotoRows(),
+      mock: true,
+      aiError: true,
+      aiErrorDetail: e instanceof Error ? e.message.slice(0, 300) : "unknown",
+    });
   }
 }

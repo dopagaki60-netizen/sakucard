@@ -21,8 +21,13 @@ export async function POST(req: NextRequest) {
   try {
     const candidates = await generateCandidates(text, lang);
     return NextResponse.json({ candidates, mock: false });
-  } catch {
+  } catch (e) {
     // AI失敗時も画面を止めないようモックにフォールバック
-    return NextResponse.json({ candidates: mockCandidates(text, lang), mock: true, aiError: true });
+    return NextResponse.json({
+      candidates: mockCandidates(text, lang),
+      mock: true,
+      aiError: true,
+      aiErrorDetail: e instanceof Error ? e.message.slice(0, 300) : "unknown",
+    });
   }
 }
