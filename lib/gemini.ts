@@ -1,11 +1,30 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { Candidate, Lang, PhotoRow } from "./model";
 import { LANG_LABEL } from "./model";
 
 // サーバー側専用。GEMINI_API_KEY はクライアントに露出させない。
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+// Cloudflare Workers 本番では Secret は process.env に入らないため、
+// getCloudflareContext().env から読む。ローカル開発では process.env にフォールバック。
+function geminiConfig(): { key?: string; model: string } {
+  let cfEnv: Record<string, unknown> = {};
+  try {
+    cfEnv = getCloudflareContext().env as unknown as Record<string, unknown>;
+  } catch {
+    // Cloudflare外（ローカル等）では process.env のみ使う
+  }
+  const pick = (name: string): string | undefined => {
+    const v = cfEnv[name];
+    if (typeof v === "string" && v) return v;
+    return process.env[name] || undefined;
+  };
+  return {
+    key: pick("GEMINI_API_KEY"),
+    model: pick("GEMINI_MODEL") || "gemini-2.5-flash-lite",
+  };
+}
 
 async function callGemini(parts: unknown[]): Promise<string> {
-  const key = process.env.GEMINI_API_KEY;
+  const { key, model: MODEL } = geminiConfig();
   if (!key) throw new Error("GEMINI_API_KEY not set");
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
@@ -31,7 +50,7 @@ async function callGemini(parts: unknown[]): Promise<string> {
 }
 
 export function hasGeminiKey(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY);
+  return Boolean(geminiConfig().key);
 }
 
 export async function generateCandidates(text: string, lang: Lang): Promise<Candidate[]> {
