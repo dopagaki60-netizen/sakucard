@@ -8,7 +8,7 @@ return (
 <h1>{title}</h1>
 <div className="draft-banner">
 ⚠ 下書き・公開前に要確認：このページは未確定事項を含む下書きです。
-<span className="placeholder"></span>
+<span className="placeholder">【要記入：○○】</span>
 の箇所を記入し、内容を確認したうえで公開してください。
 </div>
 {children}
@@ -23,5 +23,5 @@ return (
 
 // 未決定事項のプレースホルダー（捏造防止のため目立たせる）
 export function Todo({ children}: { children: React.ReactNode}) {
-return <span className="placeholder"></span>;
+return <span className="placeholder">【要記入：{children}】</span>;
 }
